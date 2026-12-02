@@ -54,7 +54,7 @@ gauss_legendre <- function(K) {
 CH_TVC <- function(df, beta,
                    theta,
                    hfun, hstr, ID_nm = "ID", time_nm = "time", weights = 1, 
-                   n_nodes = 20, gl_n = NA,  gl_w = NA){
+                   n_nodes = 32, gl_n = NA,  gl_w = NA){
   if (NA %in% c(gl_n, gl_w)){
     gl = gauss_legendre(n_nodes)
     gl_n = gl$x
@@ -85,6 +85,7 @@ CH_TVC <- function(df, beta,
     #fixed
     if (npar == 2){
       out <- function(t) {weights(t, id) * hfun(xb^(hstr == "AFT") * t, theta[1], theta[2]) * xb}
+      
     }
     if (npar == 3){
       out <- function(t) {weights(t, id) * hfun(xb ^ (hstr == "AFT") * t, theta[1], theta[2], theta[3]) * xb}
@@ -187,7 +188,7 @@ CH_TVC <- function(df, beta,
 #' @export
 SPred_TVC <-
   function(df, beta, theta, hfun, hstr, ID_nm = "ID", time_nm = "time", 
-           weights = 1, n_nodes = 20, gl_n = NA, gl_w = NA) {
+           weights = 1, n_nodes = 32, gl_n = NA, gl_w = NA) {
     # Sample size
     if (NA %in% c(gl_n, gl_w)){
       gl = gauss_legendre(n_nodes)
@@ -295,7 +296,7 @@ SPred_TVC_i <- function(
     ID_nm = "ID", 
     time_nm = "time", 
     weights = 1, 
-    n_nodes = 20,
+    n_nodes = 32,
     gl_n = NA, 
     gl_w = NA
 ) {
@@ -425,7 +426,7 @@ SPred_TVC_i <- function(
 #'
 #' @export
 sim_TVC <- function(n = NULL, seed, df, hfun, hstr, theta, beta, ID_nm = "ID", 
-                    time_nm = "time", t_upper = Inf, t_lower = 0, n_nodes = 20,
+                    time_nm = "time", t_upper = Inf, t_lower = 0, n_nodes = 32,
                     gl_n = NA, gl_w = NA){
   
   set.seed(seed)
@@ -613,11 +614,11 @@ HMLE_TVC <-  function (init,
             hstr = NULL,
             dist = NULL,
             method = "Nelder-Mead",
-            maxit = 100, 
+            control = list(), 
             ID_nm = "ID", 
             time_nm = "time",
             weights = 1, 
-            n_nodes = 20, 
+            n_nodes = 32, 
             gl_n = NA, 
             gl_w = NA
 )
@@ -661,8 +662,8 @@ HMLE_TVC <-  function (init,
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
           #log-hazard component
-          lhaz0 <- weights(times.obs, ids.obs)* hpgw(times.obs, ae0, be0, ce0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs)* (hpgw(times.obs, ae0, be0, ce0, log = TRUE) +
+            x.beta.obs))
 
           #cumulative hazard component
           df = cbind(df, CH_t = CH_TVC(
@@ -673,7 +674,7 @@ HMLE_TVC <-  function (init,
             hstr = "PH",
             ID_nm = ID_nm, 
             time_nm = time_nm,
-            weights = weights, gl_n = gl_n, gl_w = gl_w, 
+            weights = weights,  
             gl_n = gl_n, 
             gl_w = gl_w
           )[, "cum_hazard"])
@@ -697,8 +698,8 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hew(times.obs, ae0, be0, ce0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hew(times.obs, ae0, be0, ce0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -713,7 +714,7 @@ HMLE_TVC <-  function (init,
           )[, "cum_hazard"])
 
           # sum the max for each ID
-          chaz0 < -sum(tapply(df$CH_t, df$ID, max, na.rm = TRUE))
+          chaz0 <- sum(tapply(df$CH_t, df$ID, max, na.rm = TRUE))
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -732,15 +733,15 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hggamma(times.obs, ae0, be0, ce0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hggamma(times.obs, ae0, be0, ce0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
-            hfun = hggama,
+            hfun = hggamma,
             hstr = "PH",
             ID_nm = ID_nm, 
             time_nm = time_nm,
@@ -766,15 +767,14 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hlnorm(times.obs, ae0, be0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hlnorm(times.obs, ae0, be0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
             df = df,
             beta = beta,
-            ae0 = ae0,
-            be0 = be0,
+            theta = theta, 
             hfun = hlnorm,
             hstr = "PH",
             ID_nm = ID_nm, 
@@ -800,8 +800,8 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hllogis(times.obs, ae0, be0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hllogis(times.obs, ae0, be0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -834,8 +834,8 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hgamma(times.obs, ae0, be0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )*( hgamma(times.obs, ae0, be0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -868,8 +868,8 @@ HMLE_TVC <-  function (init,
           x.beta <- des %*% beta
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
-          lhaz0 <- weights(times.obs, ids.obs )* hweibull(times.obs, ae0, be0, log = TRUE) +
-            x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hweibull(times.obs, ae0, be0, log = TRUE) +
+            x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -909,8 +909,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hpgw(times.obs * exp.x.beta.obs, ae0,
-                        be0, ce0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hpgw(times.obs * exp.x.beta.obs, ae0,
+                        be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -945,8 +945,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hew(times.obs * exp.x.beta.obs, ae0,
-                       be0, ce0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hew(times.obs * exp.x.beta.obs, ae0,
+                       be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -981,8 +981,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hggamma(times.obs * exp.x.beta.obs,
-                           ae0, be0, ce0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hggamma(times.obs * exp.x.beta.obs,
+                           ae0, be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -1018,8 +1018,8 @@ HMLE_TVC <-  function (init,
           exp.x.beta.obs <- exp.x.beta[status]
           #note that because we have length(t) == length(id), we DON'T need to use mapply!
 
-          lhaz0 <- sum(weights(t = times.obs, id = ids.obs) * hlnorm(times.obs * exp.x.beta.obs, ae0,
-                          be0, log = TRUE), x.beta.obs)
+          lhaz0 <- sum(weights(t = times.obs, id = ids.obs) * (hlnorm(times.obs * exp.x.beta.obs, ae0,
+                          be0, log = TRUE) + x.beta.obs))
           #print(lhaz0)
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -1052,8 +1052,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hllogis(times.obs * exp.x.beta.obs,
-                           ae0, be0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hllogis(times.obs * exp.x.beta.obs,
+                           ae0, be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df[, "CH_t"] <- CH_TVC(
@@ -1090,8 +1090,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hgamma(times.obs * exp.x.beta.obs, ae0,
-                          be0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hgamma(times.obs * exp.x.beta.obs, ae0,
+                          be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -1125,8 +1125,8 @@ HMLE_TVC <-  function (init,
           x.beta.obs <- x.beta[status]
           exp.x.beta <- as.vector(exp(x.beta))
           exp.x.beta.obs <- exp.x.beta[status]
-          lhaz0 <- weights(times.obs, ids.obs )* hweibull(times.obs * exp.x.beta.obs,
-                            ae0, be0, log = TRUE) + x.beta.obs
+          lhaz0 <- sum(weights(times.obs, ids.obs )* (hweibull(times.obs * exp.x.beta.obs,
+                            ae0, be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
           df = cbind(df, CH_t = CH_TVC(
@@ -1156,7 +1156,7 @@ HMLE_TVC <-  function (init,
                    method = method)
     }
     if (method == "nlminb") {
-      OPT <- nlminb(init, log.lik, control = list(iter.max = maxit))
+      OPT <- nlminb(init, log.lik, control = control)
     }
     OUT <- list(log_lik = log.lik, OPT = OPT)
     return(OUT)
