@@ -73,34 +73,41 @@ CH_TVC <- function(df, beta,
   # df = cbind(df,original_order_index = seq_len(nrow(df)))
   # ## Ensure sorted data 
   # df <- df[order(df[,"original_order_index"], df[, time_nm]), ]
-  df_order <- order(df[, ID_nm], df[, time_nm])                     # sort by ID, then time
+  df_order <- order(df[, ID_nm], df[, time_nm])                    
   id  <- df[df_order, ID_nm]
-  t_end  <- df[df_order, time_nm]                                      # interval end   t_j
-  t_start  <- c(0, head(t_end, -1)); t_start[!duplicated(id)] <- 0          # interval start _{j-1}t
-  xb <- exp(drop(data.matrix(df[df_order, grep("^des", colnames(df)), drop = FALSE]) %*% beta) )
+  #intervals
+  t_end  <- df[df_order, time_nm]                                      
+  t_start  <- c(0, head(t_end, -1)); t_start[!duplicated(id)] <- 0     
+  #exp(linear predictors)
+  exp_xb <- exp(drop(data.matrix(df[df_order, grep("^des", colnames(df)), drop = FALSE]) %*% beta) )
   
   
-  ## further cacheing
+  ## further cacheing in key
   key <- list(id, t_end, weights, gl_n)
   if (identical(.CH_TVC_cache$key, key)) {
-    nodes <- .CH_TVC_cache$nodes; ccw_weights <- .CH_TVC_cache$ccw_weights; rows <- .CH_TVC_cache$rows
-  } else {
+    nodes <- .CH_TVC_cache$nodes
+    fin_weights <- .CH_TVC_cache$fin_weights
+    rows <- .CH_TVC_cache$rows
+  } 
+  else {
+    #rows = final rows
     K   <- length(gl_n)
-    rows <- rep(seq_along(t_end), each = K)                         # row of each node
+    rows <- rep(seq_along(t_end), each = K)                         
     nodes   <- (t_end[rows] - t_start[rows]) / 2 * (gl_n + 1) + t_start[rows]      
     ccw_weights   <- rep_len(weights(nodes, id[rows]), length(nodes))            
     fin_weights  <- (t_end[rows] - t_start[rows]) / 2 * gl_w * ccw_weights                   
     .CH_TVC_cache$key <- key; .CH_TVC_cache$nodes <- nodes
-    .CH_TVC_cache$fin_weights <- ccw_weights;   .CH_TVC_cache$fin_weights <- row
+    .CH_TVC_cache$fin_weights <- fin_weights;   .CH_TVC_cache$rows <- rows
   }
-  
   ## hazard evals
-  accel <- if (hstr == "AFT") xb[rows] else 1
-  haz  <- do.call(hfun, c(list(accel * nodes), as.list(unname(theta)))) * xb[rows]
-  dH <- rowsum(fin_weights * haz, rows, reorder = TRUE)[, 1]               # increment per row
-  cum_H  <- ave(dH, id, FUN = cumsum)                              # cumulative hazard at t_j
-  
-  H_orig <- numeric(length(cum_H)); H_orig[df_order] <- cum_H               # back to input order
+  accel <- if (hstr == "AFT") exp_xb[rows] else 1
+  haz  <- do.call(hfun, c(list(accel * nodes), as.list(unname(theta)))) * exp_xb[rows]
+  #cumulative hazards as differences of cumulative hazards in intervals, vectorized. 
+  dH <- rowsum(fin_weights * haz, rows, reorder = TRUE)[, 1]               
+  cum_H  <- ave(dH, id, FUN = cumsum)                              
+  #reorder
+  H_orig <- numeric(length(cum_H)); H_orig[df_order] <- cum_H
+  #dump appended df. 
   cbind(df, cum_hazard = H_orig)
   ## Extract design matrix and associated linear predictor for every row.
   # Xmat <- data.matrix(df[, grep("^des", colnames(df))])
@@ -672,6 +679,7 @@ HMLE_TVC <-  function (init,
     times.obs <- df[status, time_nm]
     des.obs <- des[status, ]
     ids.obs <- df[status, ID_nm]
+    last_row <- !duplicated(df[, ID_nm], fromLast = TRUE)   
     #weight component regularity step 
     if (!is.function(weights)){
       weights_no = weights
@@ -699,7 +707,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           #cumulative hazard component
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -710,9 +718,9 @@ HMLE_TVC <-  function (init,
             weights = weights,  
             gl_n = gl_n, 
             gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
           #we need the max. observed cum. hazard for each ID
-          chaz0 <- as.vector(tapply(df$CH_t, df$ID, sum, na.rm = TRUE))
+          chaz0 <- sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -735,7 +743,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -744,10 +752,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <- sum(tapply(df$CH_t, df$ID, max, na.rm = TRUE))
+          chaz0 <- sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -770,7 +778,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -779,10 +787,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -804,7 +812,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta, 
@@ -813,10 +821,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
 
@@ -837,7 +845,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -846,10 +854,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -871,7 +879,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -880,10 +888,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -905,7 +913,7 @@ HMLE_TVC <-  function (init,
             x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+           CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -914,10 +922,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -946,7 +954,7 @@ HMLE_TVC <-  function (init,
                         be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -955,10 +963,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <- sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -982,7 +990,7 @@ HMLE_TVC <-  function (init,
                        be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -991,10 +999,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
           
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -1018,7 +1026,7 @@ HMLE_TVC <-  function (init,
                            ae0, be0, ce0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -1027,10 +1035,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -1055,7 +1063,7 @@ HMLE_TVC <-  function (init,
                           be0, log = TRUE) + x.beta.obs))
           #print(lhaz0)
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -1064,10 +1072,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
   
@@ -1089,7 +1097,7 @@ HMLE_TVC <-  function (init,
                            ae0, be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df[, "CH_t"] <- CH_TVC(
+          CH_t <- CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -1100,11 +1108,8 @@ HMLE_TVC <-  function (init,
             weights = weights, gl_n = gl_n, gl_w = gl_w
           )[, "cum_hazard"]
 
-          # split by ID
-          lst <- split(df, df$ID)
-
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -1127,7 +1132,7 @@ HMLE_TVC <-  function (init,
                           be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -1136,10 +1141,10 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
 
           # sum the max for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
 
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
@@ -1162,7 +1167,7 @@ HMLE_TVC <-  function (init,
                             ae0, be0, log = TRUE) + x.beta.obs))
 
           # Cumulative hazard calculations
-          df = cbind(df, CH_t = CH_TVC(
+          CH_t = CH_TVC(
             df = df,
             beta = beta,
             theta = theta,
@@ -1171,9 +1176,9 @@ HMLE_TVC <-  function (init,
             ID_nm = ID_nm, 
             time_nm = time_nm,
             weights = weights, gl_n = gl_n, gl_w = gl_w
-          )[, "cum_hazard"])
+          )[, "cum_hazard"]
           # sum the last for each ID
-          chaz0 <-sum(tapply(df[, "CH_t"], df[, ID_nm], tail, n = 1))
+          chaz0 <-sum(CH_t[last_row])
           # Negative log-likelihood
           val <- -sum(lhaz0) + sum(chaz0)
 
@@ -1185,7 +1190,7 @@ HMLE_TVC <-  function (init,
     if (method != "nlminb") {
       OPT <- optim(init,
                    log.lik,
-                   control = list(maxit = maxit),
+                   control = control,
                    method = method)
     }
     if (method == "nlminb") {
