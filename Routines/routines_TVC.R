@@ -51,6 +51,7 @@ gauss_legendre <- function(K) {
 #'   point in `df`.
 #'
 #' @export
+.CH_TVC_cache <- new.env()
 CH_TVC <- function(df, beta,
                    theta,
                    hfun, hstr, ID_nm = "ID", time_nm = "time", weights = 1, 
@@ -60,96 +61,128 @@ CH_TVC <- function(df, beta,
     gl_n = gl$x
     gl_w = gl$w
   }
+  if (!is.function(weights)){
+    weights_no = weights
+    weights = function(t, id) weights_no * (t >= 0)
+  }
   npar = length(theta)
   ##Convert name into des* structure.
-  colnames(df)[!(colnames(df) %in% c(ID_nm, time_nm) ) ] = 
-    sapply(FUN = function(x) paste("des", x, sep = ""), X = as.character(seq_len((ncol(df)-2) ) ) )
-  # Original order
-  df = cbind(df,original_order_index = seq_len(nrow(df)))
-  ## Ensure sorted data 
-  df <- df[order(df[,"original_order_index"], df[, time_nm]), ]
+  colnames(df)[!(colnames(df) %in% c(ID_nm, time_nm))] <- paste0("des", seq_len(ncol(df) - 2))
+  
+  #order
+  # df = cbind(df,original_order_index = seq_len(nrow(df)))
+  # ## Ensure sorted data 
+  # df <- df[order(df[,"original_order_index"], df[, time_nm]), ]
+  df_order <- order(df[, ID_nm], df[, time_nm])                     # sort by ID, then time
+  id  <- df[df_order, ID_nm]
+  t_end  <- df[df_order, time_nm]                                      # interval end   t_j
+  t_start  <- c(0, head(t_end, -1)); t_start[!duplicated(id)] <- 0          # interval start _{j-1}t
+  xb <- exp(drop(data.matrix(df[df_order, grep("^des", colnames(df)), drop = FALSE]) %*% beta) )
+  
+  
+  ## further cacheing
+  key <- list(id, t_end, weights, gl_n)
+  if (identical(.CH_TVC_cache$key, key)) {
+    nodes <- .CH_TVC_cache$nodes; ccw_weights <- .CH_TVC_cache$ccw_weights; rows <- .CH_TVC_cache$rows
+  } else {
+    K   <- length(gl_n)
+    rows <- rep(seq_along(t_end), each = K)                         # row of each node
+    nodes   <- (t_end[rows] - t_start[rows]) / 2 * (gl_n + 1) + t_start[rows]      
+    ccw_weights   <- rep_len(weights(nodes, id[rows]), length(nodes))            
+    fin_weights  <- (t_end[rows] - t_start[rows]) / 2 * gl_w * ccw_weights                   
+    .CH_TVC_cache$key <- key; .CH_TVC_cache$nodes <- nodes
+    .CH_TVC_cache$fin_weights <- ccw_weights;   .CH_TVC_cache$fin_weights <- row
+  }
+  
+  ## hazard evals
+  accel <- if (hstr == "AFT") xb[rows] else 1
+  haz  <- do.call(hfun, c(list(accel * nodes), as.list(unname(theta)))) * xb[rows]
+  dH <- rowsum(fin_weights * haz, rows, reorder = TRUE)[, 1]               # increment per row
+  cum_H  <- ave(dH, id, FUN = cumsum)                              # cumulative hazard at t_j
+  
+  H_orig <- numeric(length(cum_H)); H_orig[df_order] <- cum_H               # back to input order
+  cbind(df, cum_hazard = H_orig)
   ## Extract design matrix and associated linear predictor for every row.
-  Xmat <- data.matrix(df[, grep("^des", colnames(df))])
-  exp_xb <- as.vector(exp(Xmat %*% beta))
-  #Gauss-Legendre Numerical Integration. 
-  
-  
+  # Xmat <- data.matrix(df[, grep("^des", colnames(df))])
+  # exp_xb <- as.vector(exp(Xmat %*% beta))
+
+  #OLD CODE
   ## Baseline cumulative hazard
   #accepts a vector of times, tt, determining the necessary UB of 
   #integration, the linear predictor, xb, also a vector, and 2 singletons; 
   #The id, id, the hazard structure, hstr
   #In memory, there should be id, hstr. These should all be single
   #values. 
-  H0 <- function(tt, id, hstr, xb) {
-    #define hazard function only in terms of time, since all other factors are 
-    #fixed
-    if (npar == 2){
-      out <- function(t) {weights(t, id) * hfun(xb^(hstr == "AFT") * t, theta[1], theta[2]) * xb}
-      
-    }
-    if (npar == 3){
-      out <- function(t) {weights(t, id) * hfun(xb ^ (hstr == "AFT") * t, theta[1], theta[2], theta[3]) * xb}
-    }
-    #numerical integration here
-    #... using the Gauss-Legendre scheme
-    out_integrate = function(tt){
-      return(ifelse(tt == 0, 
-                    0,
-                    tt/2 * sum(gl_w * out( tt/2*(gl_n + 1) ) )
-                    #integrate(f = out, lower = 0, upper = tt)$value)
-                    )
-             )
-    }
-    return(vapply(FUN = out_integrate, X = tt, FUN.VALUE = numeric(1)))
-  }
-  
-  if (!is.function(weights)){
-    weights_no = weights
-    weights = function(t, id) weights_no * (t >= 0)
-  }
-  id_col = df[, ID_nm]
-  time_col = df[, time_nm]
-  ## Split by individual
-  split_df <- split(seq_len(nrow(df)), df[, ID_nm])
-  ## Storage
-  H_out <- numeric(nrow(df))
-  #for every single unique ID:
-  
-  for (i in seq_len(length(split_df))) {
-    index = split_df[[i]]
-    l_index = length(index)
-    #print(index)
-    id = id_col[index][1]
-    #get times
-    t <- time_col[index]
-    #get associated factors
-    xb <- exp_xb[index]
-    
-    #if the index is associated only with a single observation:
-    if (l_index == 1){
-      H_i = H0(tt = t, id, hstr, xb) 
-    }
-    else{
-      #get delta t's by taking the difference between t and t shifted down by 1 index.
-      #To do so, we mapply. 
-      dt = c(0, head(t, -1))
-      H0_t <- mapply(H0, tt = t, xb = xb, MoreArgs = list(id = id, 
-                                     hstr = hstr),
-                     SIMPLIFY = T)
+  # H0 <- function(tt, id, hstr, xb) {
+  #   #define hazard function only in terms of time, since all other factors are 
+  #   #fixed
+  #   if (npar == 2){
+  #     out <- function(t) {weights(t, id) * hfun(xb^(hstr == "AFT") * t, theta[1], theta[2]) * xb}
+  #     
+  #   }
+  #   if (npar == 3){
+  #     out <- function(t) {weights(t, id) * hfun(xb ^ (hstr == "AFT") * t, theta[1], theta[2], theta[3]) * xb}
+  #   }
+  #   #numerical integration here
+  #   #... using the Gauss-Legendre scheme
+  #   out_integrate = function(tt){
+  #     return(ifelse(tt == 0, 
+  #                   0,
+  #                   tt/2 * sum(gl_w * out( tt/2*(gl_n + 1) ) )
+  #                   #integrate(f = out, lower = 0, upper = tt)$value)
+  #                   )
+  #            )
+  #   }
+  #   return(vapply(FUN = out_integrate, X = tt, FUN.VALUE = numeric(1)))
+  # }
+  # 
+  # # if (!is.function(weights)){
+  # #   weights_no = weights
+  # #   weights = function(t, id) weights_no * (t >= 0)
+  # # }
+  # id_col = df[, ID_nm]
+  # time_col = df[, time_nm]
+  # ## Split by individual
+  # split_df <- split(seq_len(nrow(df)), df[, ID_nm])
+  # ## Storage
+  # H_out <- numeric(nrow(df))
+  # #for every single unique ID:
+  # 
+  # for (i in seq_len(length(split_df))) {
+  #   index = split_df[[i]]
+  #   l_index = length(index)
+  #   #print(index)
+  #   id = id_col[index][1]
+  #   #get times
+  #   t <- time_col[index]
+  #   #get associated factors
+  #   xb <- exp_xb[index]
+  #   
+  #   #if the index is associated only with a single observation:
+  #   if (l_index == 1){
+  #     H_i = H0(tt = t, id, hstr, xb) 
+  #   }
+  #   else{
+  #     #get delta t's by taking the difference between t and t shifted down by 1 index.
+  #     #To do so, we mapply. 
+  #     dt = c(0, head(t, -1))
+  #     H0_t <- mapply(H0, tt = t, xb = xb, MoreArgs = list(id = id, 
+  #                                    hstr = hstr),
+  #                    SIMPLIFY = T)
+  # 
+  #     dH0 <- mapply(H0, tt = dt, xb = xb, MoreArgs = list(id = id, 
+  #                                   hstr = hstr),
+  #                   SIMPLIFY = T)
+  #     H_i  <- cumsum(H0_t - dH0)
+  #   }
+  #   H_out[index] <- H_i
+  # }
+  # df = cbind(df, cum_hazard = H_out)
+  # ## 4. Restore original order and remove the temporary index
+  # df <- df[order(df[, "original_order_index"]), ]
+  # df = df[, !(colnames(df) %in% "original_order_index")]
 
-      dH0 <- mapply(H0, tt = dt, xb = xb, MoreArgs = list(id = id, 
-                                    hstr = hstr),
-                    SIMPLIFY = T)
-      H_i  <- cumsum(H0_t - dH0)
-    }
-    H_out[index] <- H_i
-  }
-  df = cbind(df, cum_hazard = H_out)
-  ## 4. Restore original order and remove the temporary index
-  df <- df[order(df[, "original_order_index"]), ]
-  df = df[, !(colnames(df) %in% "original_order_index")]
-
-  return(df)
+  # return(df)
 }
 
 
